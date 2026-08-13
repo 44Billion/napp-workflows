@@ -22,7 +22,7 @@ printf 'v1\n' >"$upstream/app.txt"
 printf 'old workflow\n' >"$upstream/.github/workflows/ci.yml"
 git -C "$upstream" add .
 git -C "$upstream" commit -m initial >/dev/null
-git init --bare "$origin" >/dev/null
+git init --bare --initial-branch=main "$origin" >/dev/null
 git -C "$upstream" remote add origin "$origin"
 git -C "$upstream" push origin main >/dev/null
 

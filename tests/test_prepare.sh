@@ -22,7 +22,7 @@ printf 'one\n' >"$upstream/src/app.txt"
 printf 'upstream\n' >"$upstream/.github/workflows/ci.yml"
 git -C "$upstream" add .
 git -C "$upstream" commit -m initial >/dev/null
-git init --bare "$origin" >/dev/null
+git init --bare --initial-branch=main "$origin" >/dev/null
 git -C "$upstream" remote add origin "$origin"
 git -C "$upstream" push origin main >/dev/null
 
@@ -105,7 +105,7 @@ printf 'base\n' >"$conflict_upstream/app.txt"
 printf 'ci\n' >"$conflict_upstream/.github/workflows/ci.yml"
 git -C "$conflict_upstream" add .
 git -C "$conflict_upstream" commit -m initial >/dev/null
-git init --bare "$conflict_origin" >/dev/null
+git init --bare --initial-branch=main "$conflict_origin" >/dev/null
 git -C "$conflict_upstream" remote add origin "$conflict_origin"
 git -C "$conflict_upstream" push origin main >/dev/null
 git clone "$conflict_origin" "$conflict_work" >/dev/null
