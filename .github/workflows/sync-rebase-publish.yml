@@ -108,7 +108,7 @@ jobs:
 
       - name: Upload candidate artifact
         if: steps.prepare.outputs.skip != 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: napp-candidate
           if-no-files-found: error
@@ -125,7 +125,7 @@ jobs:
     permissions: {}
     steps:
       - name: Download candidate artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: napp-candidate
           path: ${{ runner.temp }}/candidate
@@ -185,7 +185,7 @@ jobs:
           path: automation
 
       - name: Download candidate artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: napp-candidate
           path: ${{ runner.temp }}/candidate
