@@ -40,7 +40,6 @@ fi
 
 if [[ -z "$upstream_branch" ]]; then
   case "$repository_name" in
-    blobbi) upstream_branch=production ;;
     coracle|fevela|flotilla|jumble|yakbak) upstream_branch=master ;;
     *) upstream_branch=main ;;
   esac

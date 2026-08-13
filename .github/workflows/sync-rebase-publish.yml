@@ -154,12 +154,21 @@ jobs:
         env:
           NOSTR_SECRET_KEY: ${{ secrets.NOSTR_SECRET_KEY }}
           PROJECT_NAME: ${{ needs.prepare-build.outputs.project_name }}
-          NAPPUP_VERSION: 1.8.4
+          NAPPUP_FALLBACK_VERSION: 2.3.3
         run: |
           test -n "$NOSTR_SECRET_KEY"
+          if ! nappup_version=$(npm view nappup@latest version); then
+            nappup_version=$NAPPUP_FALLBACK_VERSION
+            echo "::warning::Could not resolve nappup@latest; using nappup@$nappup_version"
+          fi
+          if [[ ! "$nappup_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::npm returned an invalid nappup version: $nappup_version"
+            exit 1
+          fi
+          echo "Publishing with nappup@$nappup_version"
           mkdir -p tool
           cd tool
-          npm exec --yes --package="nappup@$NAPPUP_VERSION" -- \
+          npm exec --yes --package="nappup@$nappup_version" -- \
             nappup ../app -y -d "$PROJECT_NAME"
 
   push:

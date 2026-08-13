@@ -98,7 +98,6 @@ fi
 asset_map=${NAPPUP_ASSET_MAP:-}
 if [[ -z "$asset_map" ]]; then
   case "$repository_name" in
-    blobbi) asset_map='public/blob.png=favicon.ico' ;;
     primal) asset_map='src/assets/favicon.ico=favicon.ico' ;;
     wisp) asset_map='src/assets/wisp-logo.svg=favicon.svg' ;;
     yakbak) asset_map='public/yakbak-logo.png=favicon.ico' ;;

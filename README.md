@@ -40,5 +40,6 @@ workflow paths filtered out, preserving their authors, messages, dates, and
 order, and then reapplies `nappify`.
 
 Preparation and build run without repository secrets. Publication downloads a
-clean build artifact and invokes the pinned `nappup@1.8.4` with `-d`; the push
-job runs only after publication succeeds.
+clean build artifact, resolves `nappup@latest` from npm (falling back to
+`nappup@2.3.3` only if the registry lookup fails), and invokes it with `-d`;
+the push job runs only after publication succeeds.
