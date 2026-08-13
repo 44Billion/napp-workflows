@@ -1,0 +1,241 @@
+name: Sync, Rebase, Build, and Publish Napp
+
+on:
+  workflow_call:
+    secrets:
+      NOSTR_SECRET_KEY:
+        required: true
+
+concurrency:
+  group: ${{ github.repository }}-napp-sync
+  cancel-in-progress: false
+
+jobs:
+  prepare-build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      skip: ${{ steps.prepare.outputs.skip }}
+      old_sha: ${{ steps.prepare.outputs.old_sha }}
+      candidate_sha: ${{ steps.prepare.outputs.candidate_sha }}
+      upstream_sha: ${{ steps.prepare.outputs.upstream_sha }}
+      dist_path: ${{ steps.build.outputs.dist_path }}
+      project_name: ${{ steps.build.outputs.project_name }}
+      dry_run: ${{ github.event.inputs.dry_run || 'false' }}
+      failure_details: ${{ steps.prepare.outputs.failure_details }}
+    steps:
+      - name: Checkout caller repository
+        uses: actions/checkout@v7
+        with:
+          ref: napp
+          fetch-depth: 0
+          persist-credentials: false
+          path: source
+
+      - name: Checkout shared automation
+        uses: actions/checkout@v7
+        with:
+          repository: 44Billion/napp-workflows
+          ref: main
+          persist-credentials: false
+          path: automation
+
+      - name: Prepare rebased candidate
+        id: prepare
+        env:
+          SOURCE_DIR: ${{ github.workspace }}/source
+          EVENT_NAME: ${{ github.event_name }}
+          FORCE_PUBLISH: ${{ github.event.inputs.force_publish || 'false' }}
+          INPUT_UPSTREAM_BRANCH: ${{ github.event.inputs.upstream_branch }}
+          REPOSITORY_NAME: ${{ github.event.repository.name }}
+          UPSTREAM_URL: ${{ vars.UPSTREAM_URL }}
+          UPSTREAM_BRANCH: ${{ vars.UPSTREAM_BRANCH }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash automation/scripts/prepare.sh
+
+      - name: Detect package manager
+        if: steps.prepare.outputs.skip != 'true'
+        id: package-manager
+        working-directory: source
+        env:
+          OVERRIDE: ${{ vars.NAPPUP_PACKAGE_MANAGER }}
+        run: |
+          if [[ -n "$OVERRIDE" ]]; then
+            manager=$OVERRIDE
+          elif [[ -f pnpm-lock.yaml ]]; then
+            manager=pnpm
+          elif jq -e '.packageManager // "" | startswith("bun@")' package.json >/dev/null 2>&1; then
+            manager=bun
+          else
+            manager=npm
+          fi
+          echo "manager=$manager" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Node.js
+        if: steps.prepare.outputs.skip != 'true'
+        uses: actions/setup-node@v7
+        with:
+          node-version: ${{ vars.NAPPUP_NODE_VERSION || '22' }}
+          package-manager-cache: false
+
+      - name: Set up Bun
+        if: steps.prepare.outputs.skip != 'true' && steps.package-manager.outputs.manager == 'bun'
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.13
+
+      - name: Install and build
+        if: steps.prepare.outputs.skip != 'true'
+        id: build
+        env:
+          SOURCE_DIR: ${{ github.workspace }}/source
+          REPOSITORY_NAME: ${{ github.event.repository.name }}
+          NAPPUP_PACKAGE_MANAGER: ${{ vars.NAPPUP_PACKAGE_MANAGER }}
+          NAPPUP_INSTALL_ARGS: ${{ vars.NAPPUP_INSTALL_ARGS }}
+          NAPPUP_BUILD_COMMAND: ${{ vars.NAPPUP_BUILD_COMMAND }}
+          NAPPUP_DIST_PATH: ${{ vars.NAPPUP_DIST_PATH }}
+          NAPPUP_PROJECT_NAME: ${{ vars.NAPPUP_PROJECT_NAME }}
+          NAPPUP_ASSET_MAP: ${{ vars.NAPPUP_ASSET_MAP }}
+        run: bash automation/scripts/install-build.sh
+
+      - name: Package build and candidate
+        if: steps.prepare.outputs.skip != 'true'
+        env:
+          DIST_PATH: ${{ steps.build.outputs.dist_path }}
+        run: |
+          tar -C "source/$DIST_PATH" -czf "$RUNNER_TEMP/napp-dist.tar.gz" .
+
+      - name: Upload candidate artifact
+        if: steps.prepare.outputs.skip != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: napp-candidate
+          if-no-files-found: error
+          retention-days: 1
+          path: |
+            ${{ runner.temp }}/napp-dist.tar.gz
+            ${{ runner.temp }}/napp-candidate.bundle
+            ${{ runner.temp }}/napp-candidate.env
+
+  publish:
+    needs: prepare-build
+    if: needs.prepare-build.outputs.skip != 'true' && needs.prepare-build.outputs.dry_run != 'true'
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Download candidate artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: napp-candidate
+          path: ${{ runner.temp }}/candidate
+
+      - name: Validate and extract build
+        run: |
+          mkdir -p "$RUNNER_TEMP/publish/app"
+          if tar -tzf "$RUNNER_TEMP/candidate/napp-dist.tar.gz" | grep -E '(^/|(^|/)\.\.(/|$))'; then
+            echo "::error::Build archive contains an unsafe path"
+            exit 1
+          fi
+          tar -xzf "$RUNNER_TEMP/candidate/napp-dist.tar.gz" -C "$RUNNER_TEMP/publish/app"
+          if find "$RUNNER_TEMP/publish/app" -type l -print -quit | grep -q .; then
+            echo "::error::Build artifact contains a symbolic link"
+            exit 1
+          fi
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          package-manager-cache: false
+
+      - name: Publish Napp
+        working-directory: ${{ runner.temp }}/publish
+        env:
+          NOSTR_SECRET_KEY: ${{ secrets.NOSTR_SECRET_KEY }}
+          PROJECT_NAME: ${{ needs.prepare-build.outputs.project_name }}
+          NAPPUP_VERSION: 1.8.4
+        run: |
+          test -n "$NOSTR_SECRET_KEY"
+          mkdir -p tool
+          cd tool
+          npm exec --yes --package="nappup@$NAPPUP_VERSION" -- \
+            nappup ../app -y -d "$PROJECT_NAME"
+
+  push:
+    needs: [prepare-build, publish]
+    if: needs.prepare-build.outputs.skip != 'true' && needs.prepare-build.outputs.dry_run != 'true' && needs.publish.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout caller repository without executing it
+        uses: actions/checkout@v7
+        with:
+          ref: napp
+          fetch-depth: 0
+          path: source
+
+      - name: Checkout shared automation
+        uses: actions/checkout@v7
+        with:
+          repository: 44Billion/napp-workflows
+          ref: main
+          persist-credentials: false
+          path: automation
+
+      - name: Download candidate artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: napp-candidate
+          path: ${{ runner.temp }}/candidate
+
+      - name: Validate and push napp
+        env:
+          SOURCE_DIR: ${{ github.workspace }}/source
+          BUNDLE_PATH: ${{ runner.temp }}/candidate/napp-candidate.bundle
+          METADATA_PATH: ${{ runner.temp }}/candidate/napp-candidate.env
+        run: bash automation/scripts/push.sh
+
+  notify:
+    needs: [prepare-build, publish, push]
+    if: always() && contains(needs.*.result, 'failure')
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+      contents: read
+    steps:
+      - name: Create or update failure issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NOTIFY_USER: ${{ vars.NOTIFY_USER || 'arthurfranca' }}
+          PREPARE_RESULT: ${{ needs.prepare-build.result }}
+          PUBLISH_RESULT: ${{ needs.publish.result }}
+          PUSH_RESULT: ${{ needs.push.result }}
+          FAILURE_DETAILS: ${{ needs.prepare-build.outputs.failure_details }}
+        run: |
+          title="Automatic Napp Sync Failed"
+          body=$(cat <<EOF
+          The automatic Napp synchronization failed.
+
+          - Prepare/build: $PREPARE_RESULT
+          - Publish: $PUBLISH_RESULT
+          - Push: $PUSH_RESULT
+          - Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID
+
+          $FAILURE_DETAILS
+          EOF
+          )
+          number=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open \
+            --search "in:title $title" --json number --jq '.[0].number // empty')
+          if [[ -n "$number" ]]; then
+            gh issue comment "$number" --repo "$GITHUB_REPOSITORY" --body "$body"
+          elif [[ -n "$NOTIFY_USER" ]]; then
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" \
+              --body "@$NOTIFY_USER
+
+          $body" --assignee "$NOTIFY_USER" || \
+              gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"
+          fi
